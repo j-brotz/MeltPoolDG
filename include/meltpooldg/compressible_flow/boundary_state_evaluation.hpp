@@ -151,6 +151,10 @@ namespace MeltPoolDG::CompressibleFlow
      * This overload is used if no FEFaceIntegrator object is available. The lanes of the batch may
      * lie on different boundaries or have an inner neighbor, see the class documentation.
      *
+     * This overload has no data of the whole face, so it does not support boundaries that need
+     * such data, see BoundaryConditions::needs_face_data(). If a lane with a valid boundary id lies
+     * on such a boundary, an exception is thrown, also in release mode.
+     *
      * @tparam ReadView The view type built on the interior state at each boundary point, see
      * IsBoundaryStateView. The default is the view used by the compressible flow solver.
      *

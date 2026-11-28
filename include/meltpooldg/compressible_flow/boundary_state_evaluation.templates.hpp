@@ -130,6 +130,17 @@ namespace MeltPoolDG::CompressibleFlow
             lanes_of_boundary.set(other_lane);
         handled_lanes |= lanes_of_boundary;
 
+        // This overload has no data of the whole face. The FV subcell limiter calls it for troubled
+        // cells only, so the limiter supports boundaries that need such data as long as no cell at
+        // them is troubled.
+        AssertThrow(not boundary_conditions.needs_face_data(boundary_id),
+                    dealii::ExcMessage(std::format(
+                      "The boundary condition {} at the boundary with boundary id {} needs the "
+                      "data of the whole boundary face, which this overload of "
+                      "BoundaryStateEvaluation::evaluate() does not have.",
+                      boundary_conditions.get_boundary_type(boundary_id)._to_string(),
+                      boundary_id)));
+
         for (unsigned int q = 0; q < n_points; ++q)
           evaluate_point<ReadView>(q,
                                    boundary_id,
