@@ -71,9 +71,10 @@ namespace MeltPoolDG
   template <int dim, int n_components, typename number>
   void
   TroubledCellMarker<dim, n_components, number>::mark(
-    const SubcellMatrixFree<dim, number> &subcell_matrix_free,
-    const VectorType                     &candidate,
-    const VectorType                     &old_solution)
+    const SubcellMatrixFree<dim, number>                        &subcell_matrix_free,
+    const VectorType                                            &candidate,
+    const VectorType                                            &old_solution,
+    const std::function<bool(const dealii::types::boundary_id)> &is_excluded_boundary)
   {
     const dealii::MatrixFree<dim, number> &matrix_free = subcell_matrix_free.get_matrix_free();
 
@@ -134,8 +135,23 @@ namespace MeltPoolDG
         for (unsigned int lane = 0; lane < matrix_free.n_active_entries_per_cell_batch(cell);
              ++lane)
           active_lanes.set(lane);
-        marked_cells.cell_data_vector()[cell] =
-          bitset_to_vectorized_mask<number>(troubled_cells_mask[cell] & active_lanes);
+
+        // the cells with a face at an excluded boundary are not marked either
+        MaskType excluded_lanes;
+        if (is_excluded_boundary)
+          for (unsigned int face_no = 0; face_no < 2 * dim; ++face_no)
+            {
+              const typename SubcellMatrixFree<dim, number>::FaceNeighbors &neighbors =
+                subcell_matrix_free.get_face_neighbors(cell, face_no);
+              for (unsigned int lane = 0; lane < matrix_free.n_active_entries_per_cell_batch(cell);
+                   ++lane)
+                if (neighbors.boundary_ids[lane] != dealii::numbers::invalid_boundary_id and
+                    is_excluded_boundary(neighbors.boundary_ids[lane]))
+                  excluded_lanes.set(lane);
+            }
+
+        marked_cells.cell_data_vector()[cell] = bitset_to_vectorized_mask<number>(
+          troubled_cells_mask[cell] & active_lanes & ~excluded_lanes);
       }
 
     // the markers of the ghost cells are required at faces between MPI processes

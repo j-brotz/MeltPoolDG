@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <numeric>
@@ -178,7 +179,14 @@ namespace MeltPoolDG::CompressibleFlow
                       ScopedName         scope_marker("troubled_cell_marker");
                       TimerOutput::Scope t(flow_scratch_data.scratch_data.get_timer(),
                                            scope_marker);
-                      troubled_cell_marker.mark(*flow_scratch_data.subcell_matrix_free, dst, src);
+                      // The FV subcell limiter does not support boundaries that need the data of
+                      // the whole boundary face, so the cells at these boundaries are not marked.
+                      troubled_cell_marker.mark(
+                        *flow_scratch_data.subcell_matrix_free,
+                        dst,
+                        src,
+                        std::bind_front(&BoundaryConditions<dim, number>::needs_face_data,
+                                        &flow_scratch_data.boundary_conditions));
                     }
                     if (troubled_cell_monitor)
                       troubled_cell_monitor->add_info(

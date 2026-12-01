@@ -2,6 +2,7 @@
 
 #include <deal.II/base/aligned_vector.h>
 #include <deal.II/base/tensor.h>
+#include <deal.II/base/types.h>
 #include <deal.II/base/vectorization.h>
 
 #include <deal.II/lac/la_parallel_vector.h>
@@ -61,16 +62,25 @@ namespace MeltPoolDG
      * satisfies the physical admissibility check in all subcells and the numerical admissibility
      * check with respect to the old solution (see CellwiseNumericalAdmissibility).
      *
+     * A cell with a face at a boundary for which @p is_excluded_boundary returns true is never
+     * marked, even if the candidate is not admissible in it. The admissibility checks are still
+     * applied to such a cell, so physically_admissible_cell_vector() and
+     * numerically_admissible_cell_vector() report their results for it.
+     *
      * @param subcell_matrix_free Subcell data used to evaluate the solutions on the subcells. Must
      * be the same as passed to reinit().
      * @param candidate Candidate solution to be checked. Only its locally owned values are used.
      * @param old_solution Solution from which the bounds of the numerical admissibility check are
      * computed.
+     * @param is_excluded_boundary Function returning for a boundary id whether the cells at this
+     * boundary must not be marked. It is only called for faces at the domain boundary, i.e. not for
+     * periodic faces. If it is empty, no cell is excluded.
      */
     void
-    mark(const SubcellMatrixFree<dim, number> &subcell_matrix_free,
-         const VectorType                     &candidate,
-         const VectorType                     &old_solution);
+    mark(const SubcellMatrixFree<dim, number>                        &subcell_matrix_free,
+         const VectorType                                            &candidate,
+         const VectorType                                            &old_solution,
+         const std::function<bool(const dealii::types::boundary_id)> &is_excluded_boundary = {});
 
 
     /**
