@@ -383,6 +383,82 @@ namespace MeltPoolDG::CompressibleFlow
       DofWriteView                                               w_p);
 
     /**
+     * Apply the subsonic inflow boundary condition by setting the values in @p w_p from the
+     * pressure of @p w_m and from the mass flux, the temperature and the mass fractions given by
+     * the boundary function of the boundary with id @p boundary_id at the coordinates @p q_point.
+     *
+     * At a subsonic inflow, all characteristics except the outgoing acoustic one enter the domain.
+     * The prescribed mass flux vector and temperature determine the incoming ones, while the
+     * pressure carries the outgoing one and is therefore taken from the interior. With the
+     * interior pressure \f$p^-\f$, the prescribed mass flux vector \f$\mathbf{m}\f$ and the
+     * prescribed temperature \f$T\f$, the exterior state is
+     * - the density \f$\rho^+ = p^- / (R T)\f$ from the ideal gas law, where \f$R\f$ is the
+     *   specific gas constant of the prescribed composition,
+     * - the momentum \f$\mathbf{m}\f$,
+     * - the total energy, which is the inner energy per volume at the pressure \f$p^-\f$ from the
+     *   equation of state of the exterior state plus the kinetic energy
+     *   \f$|\mathbf{m}|^2 / (2 \rho^+)\f$.
+     *
+     * For multi-species flows, the partial densities of @p w_p are set to \f$\rho^+\f$ times the
+     * prescribed mass fractions before the equation of state is evaluated, since it depends on the
+     * composition. The exterior gradients are the interior ones, as at the inflow.
+     *
+     * The state is used as it is even if the resulting normal velocity is not subsonic, e.g. while
+     * a jet starts into an ambient gas whose pressure is below the prescribed state. The boundary
+     * condition then prescribes one quantity less than a supersonic inflow needs.
+     *
+     * @param boundary_conditions The storage, from which the boundary function is taken.
+     * @param boundary_id ID of the boundary at which the subsonic inflow is applied.
+     * @param q_point Coordinates at which the boundary function is evaluated.
+     * @param w_m View for the conserved variables on the inner face.
+     * @param w_p View for the conserved variables on the outer face, which shall be set by this
+     * function.
+     * @param bc_value_type Type of the boundary condition, from which the boundary values are
+     * obtained.
+     *
+     * @tparam ValueInterpretation A struct defining an enum to interpret the components of the
+     * vector returned by the boundary function, i.e. SubsonicInflowValueInterpretation or
+     * CombinedSubsonicInflowNoSlipWallValueInterpretation.
+     *
+     * @throws dealii::ExcMessage if the equation of state is not the ideal gas.
+     */
+    template <typename DofReadView,
+              typename DofWriteView,
+              typename ValueInterpretation = SubsonicInflowValueInterpretation<dim>>
+    static void
+    apply_subsonic_inflow_boundary(
+      const BoundaryConditions<dim, number>                     &boundary_conditions,
+      const dealii::types::boundary_id                           boundary_id,
+      const dealii::Point<dim, dealii::VectorizedArray<number>> &q_point,
+      DofReadView                                                w_m,
+      DofWriteView                                               w_p,
+      const BoundaryConditionType bc_value_type = BoundaryConditionType::subsonic_inflow);
+
+    /**
+     * Apply the combined subsonic inflow and no-slip wall boundary condition. At points inside
+     * the jet hole, the values in @p w_p are set as by apply_subsonic_inflow_boundary(), and at
+     * all other points as by apply_no_slip_wall_boundary(). The first component of the boundary
+     * function tells which of the two applies, see
+     * CombinedSubsonicInflowNoSlipWallValueInterpretation.
+     *
+     * @param boundary_conditions The storage, from which the boundary function is taken.
+     * @param boundary_id ID of the boundary at which the combined subsonic inflow and no-slip wall
+     * boundary condition is applied.
+     * @param q_point Coordinates at which the boundary function is evaluated.
+     * @param w_m View for the conserved variables on the inner face.
+     * @param w_p View for the conserved variables on the outer face, which shall be set by this
+     * function.
+     */
+    template <typename DofReadView, typename DofWriteView>
+    static void
+    apply_combined_subsonic_inflow_no_slip_wall_boundary(
+      const BoundaryConditions<dim, number>                     &boundary_conditions,
+      const dealii::types::boundary_id                           boundary_id,
+      const dealii::Point<dim, dealii::VectorizedArray<number>> &q_point,
+      DofReadView                                                w_m,
+      DofWriteView                                               w_p);
+
+    /**
      * @brief Compute the exterior state at the boundary point @p q for the lanes in @p lanes, which
      * all lie on the boundary with id @p boundary_id.
      *

@@ -26,6 +26,11 @@ namespace MeltPoolDG::CompressibleFlow
    *
    * @note The subsonic non-reflecting pressure outflow is not supported by the cut, implicit, IMEX
    * and multiphase operators, nor by the FV subcell limiter.
+   *
+   * @note The subsonic inflow and the combined subsonic inflow and no-slip wall are only supported
+   * by the operators that obtain the exterior state from BoundaryStateEvaluation, i.e. the explicit
+   * and the cut DG operators including the FV subcell limiter. They require the ideal gas equation
+   * of state.
    */
   BETTER_ENUM(BoundaryConditionType,
               char,
@@ -35,7 +40,9 @@ namespace MeltPoolDG::CompressibleFlow
               no_slip_wall,
               subsonic_outflow_fixed_energy,
               subsonic_outflow_fixed_pressure,
-              subsonic_non_reflecting_pressure_outflow);
+              subsonic_non_reflecting_pressure_outflow,
+              subsonic_inflow,
+              combined_subsonic_inflow_no_slip_wall);
 
   /**
    * Struct defining the index interpretation for the values of the free jet inflow boundary
@@ -76,6 +83,55 @@ namespace MeltPoolDG::CompressibleFlow
     };
   };
 
+  /**
+   * Struct defining the index interpretation for the values of the subsonic inflow boundary
+   * condition. Boundary functions passed for this type of boundary condition must return values
+   * according to this interpretation.
+   *
+   * The first dim components are the mass flux density vector \f$\rho \mathbf{u}\f$ in
+   * kg/(m^2 s), which points into the domain. The next component is the temperature in K. For
+   * multi-species flows, the remaining components are the mass fractions of the first
+   * n_species - 1 species, and the mass fraction of the last species follows from the sum of all
+   * mass fractions being one. Unlike for the inflow, these are mass fractions and not partial
+   * densities, since the exterior density is only known once the interior pressure has been read.
+   *
+   * The pressure is not prescribed, because a subsonic inflow takes it from the interior.
+   */
+  template <int dim>
+  struct SubsonicInflowValueInterpretation
+  {
+    enum
+    {
+      mass_flux   = 0,
+      temperature = dim,
+      mass_fractions
+    };
+  };
+
+  /**
+   * Struct defining the index interpretation for the values of the combined subsonic inflow and
+   * no-slip wall boundary condition. Boundary functions passed for this type of boundary condition
+   * must return values according to this interpretation.
+   *
+   * The first component is 1.0 if the point lies inside the jet hole and 0.0 otherwise, as for
+   * CombinedInflowNoSlipWallValueInterpretation. The remaining components are those of
+   * SubsonicInflowValueInterpretation shifted by one, and only their values inside the jet hole
+   * enter the exterior state. The temperature must nevertheless be positive at all points, since
+   * the inflow state is computed at every point before the no-slip wall replaces it outside the
+   * jet hole.
+   */
+  template <int dim>
+  struct CombinedSubsonicInflowNoSlipWallValueInterpretation
+  {
+    enum
+    {
+      inside_flow = 0,
+      mass_flux,
+      temperature = dim + 1,
+      mass_fractions
+    };
+  };
+
 
   /**
    * @brief Helper class taking care of all boundary condition related computations for the
@@ -93,6 +149,10 @@ namespace MeltPoolDG::CompressibleFlow
    * - Subsonic non-reflecting outflow with prescribed static pressure
    * - Combined inflow and no-slip wall boundary condition, which can be used to apply a free jet
    * inflow.
+   * - Subsonic inflow with prescribed mass flux, temperature and composition, which takes the
+   * pressure from the interior
+   * - Combined subsonic inflow and no-slip wall boundary condition, which can be used to apply a
+   * free jet inflow whose pressure adapts to the flow in the domain.
    */
   template <int dim, typename number>
   class BoundaryConditions
@@ -114,6 +174,9 @@ namespace MeltPoolDG::CompressibleFlow
       {BoundaryType::no_slip_wall, "no_slip_wall"},
       {BoundaryType::combined_inflow_no_slip_wall, "combined_inflow_no_slip_wall"},
       {BoundaryType::subsonic_non_reflecting_pressure_outflow, "non_reflecting_pressure_outflow"},
+      {BoundaryType::subsonic_inflow, "subsonic_inflow"},
+      {BoundaryType::combined_subsonic_inflow_no_slip_wall,
+       "combined_subsonic_inflow_no_slip_wall"},
     };
 
     /**
@@ -173,6 +236,14 @@ namespace MeltPoolDG::CompressibleFlow
       set_boundary_condition(
         BoundaryType::subsonic_non_reflecting_pressure_outflow,
         simulation_case->get_boundary_condition("non_reflecting_pressure_outflow", operation_name));
+
+      set_boundary_condition(BoundaryType::subsonic_inflow,
+                             simulation_case->get_boundary_condition("subsonic_inflow",
+                                                                     operation_name));
+
+      set_boundary_condition(BoundaryType::combined_subsonic_inflow_no_slip_wall,
+                             simulation_case->get_boundary_condition(
+                               "combined_subsonic_inflow_no_slip_wall", operation_name));
     }
 
     /**
@@ -216,6 +287,10 @@ namespace MeltPoolDG::CompressibleFlow
         return BoundaryType::combined_inflow_no_slip_wall;
       if (subsonic_non_reflecting_pressure_outflow.contains(boundary_id))
         return BoundaryType::subsonic_non_reflecting_pressure_outflow;
+      if (subsonic_inflow_boundaries.contains(boundary_id))
+        return BoundaryType::subsonic_inflow;
+      if (combined_subsonic_inflow_no_slip_wall_boundaries.contains(boundary_id))
+        return BoundaryType::combined_subsonic_inflow_no_slip_wall;
       AssertThrow(false,
                   dealii::ExcMessage(
                     "There is no compressible flow boundary set at the boundary with boundary id " +
@@ -383,6 +458,17 @@ namespace MeltPoolDG::CompressibleFlow
     /// id.
     std::map<dealii::types::boundary_id, std::shared_ptr<dealii::Function<dim>>>
       subsonic_non_reflecting_pressure_outflow;
+
+    /// A map storing the boundary function of each subsonic inflow boundary by its boundary id.
+    /// The function returns the values described by SubsonicInflowValueInterpretation.
+    std::map<dealii::types::boundary_id, std::shared_ptr<dealii::Function<dim>>>
+      subsonic_inflow_boundaries;
+
+    /// A map storing the boundary function of each combined subsonic inflow and no-slip wall
+    /// boundary by its boundary id. The function returns the values described by
+    /// CombinedSubsonicInflowNoSlipWallValueInterpretation.
+    std::map<dealii::types::boundary_id, std::shared_ptr<dealii::Function<dim>>>
+      combined_subsonic_inflow_no_slip_wall_boundaries;
 
     /// Sets of boundary IDs.
     std::set<dealii::types::boundary_id> slip_wall_boundaries;

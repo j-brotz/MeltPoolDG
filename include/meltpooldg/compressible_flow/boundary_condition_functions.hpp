@@ -12,6 +12,7 @@
 #include <meltpooldg/utilities/better_enum.hpp>
 
 #include <memory>
+#include <vector>
 
 namespace MeltPoolDG::CompressibleFlow
 {
@@ -325,6 +326,92 @@ namespace MeltPoolDG::CompressibleFlow
      */
     bool
     point_inside_jet_hole(const dealii::Point<dim, number> &location) const;
+  };
+
+  /**
+   * @brief A function class providing the values of the combined subsonic inflow and no-slip wall
+   * boundary condition for a free jet.
+   *
+   * Inside the jet hole, the function returns the mass flux vector, the temperature and the mass
+   * fractions of the inflow, which the boundary condition combines with the pressure of the
+   * interior. The mass flux points along the last coordinate direction, i.e. normal to the bottom
+   * boundary, and its magnitude follows the profile of FreeJetVelocityFunction with the peak mass
+   * flux in place of the peak velocity. The temperature and the mass fractions are constant.
+   * Outside the jet hole, the mass flux is zero, while the temperature and the mass fractions are
+   * those of the jet hole, so that the inflow state the boundary condition computes there before
+   * replacing it by the no-slip wall stays finite.
+   *
+   * The components of the returned values follow
+   * CombinedSubsonicInflowNoSlipWallValueInterpretation.
+   */
+  template <int dim, typename number>
+  class FreeJetSubsonicInflow : public dealii::Function<dim, number>
+  {
+  public:
+    /**
+     * Constructor for the single species case.
+     *
+     * @param peak_mass_flux The mass flux density at the center of the jet hole in kg/(m^2 s).
+     * @param temperature The temperature of the inflow in K.
+     * @param free_jet_profile The profile of the mass flux across the jet hole.
+     * @param free_jet_center The center of the circular jet hole.
+     * @param free_jet_diameter The diameter of the circular jet hole.
+     */
+    FreeJetSubsonicInflow(const number                     peak_mass_flux,
+                          const number                     temperature,
+                          const FreeJetProfile             free_jet_profile,
+                          const dealii::Point<dim, number> free_jet_center,
+                          const number                     free_jet_diameter);
+
+    /**
+     * Constructor for the multi-species case.
+     *
+     * @param peak_mass_flux The mass flux density at the center of the jet hole in kg/(m^2 s).
+     * @param temperature The temperature of the inflow in K.
+     * @param species_mass_fractions The mass fractions of the first n_species - 1 species in the
+     * inflow. The mass fraction of the last species follows from the sum of all mass fractions
+     * being one.
+     * @param free_jet_profile The profile of the mass flux across the jet hole.
+     * @param free_jet_center The center of the circular jet hole.
+     * @param free_jet_diameter The diameter of the circular jet hole.
+     */
+    FreeJetSubsonicInflow(const number                     peak_mass_flux,
+                          const number                     temperature,
+                          const std::vector<number>       &species_mass_fractions,
+                          const FreeJetProfile             free_jet_profile,
+                          const dealii::Point<dim, number> free_jet_center,
+                          const number                     free_jet_diameter);
+
+    /**
+     * Evaluates one component of the inflow values at a given location.
+     *
+     * @param location The spatial location at which the values are evaluated.
+     * @param component The index of the component to return, see
+     * CombinedSubsonicInflowNoSlipWallValueInterpretation.
+     */
+    number
+    value(const dealii::Point<dim, number> &location, const unsigned int component) const final;
+
+  private:
+    /// The function giving the mass flux vector across the jet hole. It is a
+    /// FreeJetVelocityFunction with the peak mass flux in place of the peak velocity, so its
+    /// component dim - 1 is the mass flux normal to the bottom boundary and all other components
+    /// are zero.
+    FreeJetVelocityFunction<dim, number> mass_flux_profile;
+
+    /// The temperature of the inflow in K.
+    number temperature;
+
+    /// A vector storing the mass fractions of the inflow. The index is the index of the species,
+    /// and the vector holds the first n_species - 1 species, so it is empty for single-species
+    /// flows.
+    std::vector<number> mass_fractions;
+
+    /// The center of the circular jet hole.
+    dealii::Point<dim, number> jet_hole_center;
+
+    /// The radius of the circular jet hole.
+    number jet_hole_radius;
   };
 
 } // namespace MeltPoolDG::CompressibleFlow

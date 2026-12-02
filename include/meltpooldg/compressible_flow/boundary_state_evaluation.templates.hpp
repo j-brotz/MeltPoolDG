@@ -216,6 +216,15 @@ namespace MeltPoolDG::CompressibleFlow
         apply_combined_inflow_no_slip_wall_boundary(
           boundary_conditions, boundary_id, location, w_m, w_p);
       }
+    else if (boundary_type == BoundaryConditionType::subsonic_inflow)
+      {
+        apply_subsonic_inflow_boundary(boundary_conditions, boundary_id, location, w_m, w_p);
+      }
+    else if (boundary_type == BoundaryConditionType::combined_subsonic_inflow_no_slip_wall)
+      {
+        apply_combined_subsonic_inflow_no_slip_wall_boundary(
+          boundary_conditions, boundary_id, location, w_m, w_p);
+      }
     else
       {
         AssertThrow(false,
@@ -310,6 +319,74 @@ namespace MeltPoolDG::CompressibleFlow
                   VectorizedArrayType(1.0),
                   w_p_partial_density_gradients[species][d],
                   w_p.grad_partial_density(species)[d]);
+          }
+      }
+    else if (boundary_type == BoundaryConditionType::subsonic_inflow or
+             boundary_type == BoundaryConditionType::combined_subsonic_inflow_no_slip_wall)
+      {
+        // The exterior partial densities are the exterior density, which the subsonic inflow has
+        // set from the interior pressure, times the prescribed mass fractions. Outside the jet hole
+        // of the combined boundary, the no-slip wall applies, which takes them from the interior.
+        const bool is_combined =
+          boundary_type == BoundaryConditionType::combined_subsonic_inflow_no_slip_wall;
+        const unsigned int first_mass_fraction_component =
+          is_combined ?
+            static_cast<unsigned int>(
+              CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>::mass_fractions) :
+            static_cast<unsigned int>(SubsonicInflowValueInterpretation<dim>::mass_fractions);
+
+        std::array<VectorizedArrayType, n_species - 1> dirichlet_boundary_values;
+        for (unsigned int species = 0; species < n_species - 1; ++species)
+          dirichlet_boundary_values[species] =
+            w_p.density() *
+            boundary_conditions.get_boundary_value(boundary_id,
+                                                   boundary_type,
+                                                   location,
+                                                   first_mass_fraction_component + species);
+
+        SpeciesTransport::set_boundary_value_and_gradient(
+          w_p, w_m, SpeciesTransport::BoundaryConditionType::dirichlet, dirichlet_boundary_values);
+
+        if (is_combined)
+          {
+            const VectorizedArrayType is_inflow = boundary_conditions.get_boundary_value(
+              boundary_id,
+              BoundaryConditionType::combined_subsonic_inflow_no_slip_wall,
+              location,
+              CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>::inside_flow);
+
+            std::array<VectorizedArrayType, n_species - 1> inflow_partial_densities;
+            std::array<dealii::Tensor<1, dim, VectorizedArrayType>, n_species - 1>
+              inflow_partial_density_gradients;
+            for (unsigned int species = 0; species < n_species - 1; ++species)
+              {
+                inflow_partial_densities[species]         = w_p.partial_density(species);
+                inflow_partial_density_gradients[species] = w_p.grad_partial_density(species);
+              }
+
+            SpeciesTransport::set_boundary_value_and_gradient<n_species - 1,
+                                                              VectorizedArrayType,
+                                                              ReadView,
+                                                              WriteView>(
+              w_p, w_m, SpeciesTransport::BoundaryConditionType::neumann);
+
+            for (unsigned int species = 0; species < n_species - 1; ++species)
+              {
+                w_p.partial_density(species) =
+                  dealii::compare_and_apply_mask<dealii::SIMDComparison::equal>(
+                    is_inflow,
+                    VectorizedArrayType(1.0),
+                    inflow_partial_densities[species],
+                    w_p.partial_density(species));
+
+                for (unsigned int d = 0; d < dim; ++d)
+                  w_p.grad_partial_density(species)[d] =
+                    dealii::compare_and_apply_mask<dealii::SIMDComparison::equal>(
+                      is_inflow,
+                      VectorizedArrayType(1.0),
+                      inflow_partial_density_gradients[species][d],
+                      w_p.grad_partial_density(species)[d]);
+              }
           }
       }
     else
@@ -524,6 +601,129 @@ namespace MeltPoolDG::CompressibleFlow
         for (unsigned int d2 = 0; d2 < dim; ++d2)
           w_p.grad_momentum(d)[d2] =
             apply_mask(is_inflow, inflow_grad_momentum[d][d2], w_p.grad_momentum(d)[d2]);
+      }
+  }
+
+  template <int dim, typename number, int n_species>
+  template <typename DofReadView, typename DofWriteView, typename ValueInterpretation>
+  void
+  BoundaryStateEvaluation<dim, number, n_species>::apply_subsonic_inflow_boundary(
+    const BoundaryConditions<dim, number>         &boundary_conditions,
+    const dealii::types::boundary_id               boundary_id,
+    const dealii::Point<dim, VectorizedArrayType> &q_point,
+    DofReadView                                    w_m,
+    DofWriteView                                   w_p,
+    const BoundaryConditionType                    bc_value_type)
+  {
+    AssertThrow(w_m.eos_type() == EquationOfState::ideal_gas,
+                dealii::ExcMessage(
+                  "The subsonic inflow boundary condition requires the ideal gas equation of "
+                  "state, since it computes the exterior density with the ideal gas law."));
+
+    const VectorizedArrayType pressure    = w_m.pressure();
+    const VectorizedArrayType temperature = boundary_conditions.get_boundary_value(
+      boundary_id, bc_value_type, q_point, ValueInterpretation::temperature);
+
+    dealii::Tensor<1, dim, VectorizedArrayType> mass_flux;
+    for (unsigned int d = 0; d < dim; ++d)
+      mass_flux[d] = boundary_conditions.get_boundary_value(boundary_id,
+                                                            bc_value_type,
+                                                            q_point,
+                                                            ValueInterpretation::mass_flux + d);
+
+    // The equation of state of the exterior state depends on its composition. With a provisional
+    // density of one, the partial densities equal the prescribed mass fractions, so that the
+    // material properties of w_p are those of the prescribed composition.
+    w_p.density() = 1.;
+    if constexpr (n_species > 1)
+      for (unsigned int species = 0; species < n_species - 1; ++species)
+        w_p.partial_density(species) = boundary_conditions.get_boundary_value(
+          boundary_id, bc_value_type, q_point, ValueInterpretation::mass_fractions + species);
+
+    const VectorizedArrayType density = pressure / (w_p.specific_gas_constant() * temperature);
+
+    w_p.density() = density;
+    if constexpr (n_species > 1)
+      for (unsigned int species = 0; species < n_species - 1; ++species)
+        w_p.partial_density(species) *= density;
+
+    for (unsigned int d = 0; d < dim; ++d)
+      w_p.momentum(d) = mass_flux[d];
+
+    // The inner energy at the interior pressure ensures that the exterior pressure equals the
+    // interior one also for a mixture.
+    w_p.total_energy() =
+      w_p.inner_energy_from_pressure(pressure) + 0.5 * (mass_flux * mass_flux) / density;
+
+    // As at the inflow, the exterior gradients are the interior ones.
+    w_p.grad_density() = w_m.grad_density();
+    for (unsigned int d = 0; d < dim; ++d)
+      w_p.grad_momentum(d) = w_m.grad_momentum(d);
+    w_p.grad_total_energy() = w_m.grad_total_energy();
+  }
+
+  template <int dim, typename number, int n_species>
+  template <typename DofReadView, typename DofWriteView>
+  void
+  BoundaryStateEvaluation<dim, number, n_species>::
+    apply_combined_subsonic_inflow_no_slip_wall_boundary(
+      const BoundaryConditions<dim, number>         &boundary_conditions,
+      const dealii::types::boundary_id               boundary_id,
+      const dealii::Point<dim, VectorizedArrayType> &q_point,
+      DofReadView                                    w_m,
+      DofWriteView                                   w_p)
+  {
+    const VectorizedArrayType is_inflow = boundary_conditions.get_boundary_value(
+      boundary_id,
+      BoundaryConditionType::combined_subsonic_inflow_no_slip_wall,
+      q_point,
+      CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>::inside_flow);
+
+    apply_subsonic_inflow_boundary<DofReadView,
+                                   DofWriteView,
+                                   CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>>(
+      boundary_conditions,
+      boundary_id,
+      q_point,
+      w_m,
+      w_p,
+      BoundaryConditionType::combined_subsonic_inflow_no_slip_wall);
+
+    const VectorizedArrayType                         inflow_density      = w_p.density();
+    const VectorizedArrayType                         inflow_total_energy = w_p.total_energy();
+    const dealii::Tensor<1, dim, VectorizedArrayType> inflow_grad_density = w_p.grad_density();
+    const dealii::Tensor<1, dim, VectorizedArrayType> inflow_grad_total_energy =
+      w_p.grad_total_energy();
+    std::array<VectorizedArrayType, dim>                         inflow_momentum;
+    std::array<dealii::Tensor<1, dim, VectorizedArrayType>, dim> inflow_grad_momentum;
+    for (unsigned int d = 0; d < dim; ++d)
+      {
+        inflow_momentum[d]      = w_p.momentum(d);
+        inflow_grad_momentum[d] = w_p.grad_momentum(d);
+      }
+
+    apply_no_slip_wall_boundary(w_m, w_p);
+
+    // Keep the inflow state at the points inside the jet hole and the wall state elsewhere. The
+    // partial densities are set afterwards by compute_exterior_partial_densities().
+    const VectorizedArrayType one = 1.;
+    w_p.density()      = dealii::compare_and_apply_mask<dealii::SIMDComparison::equal>(is_inflow,
+                                                                                  one,
+                                                                                  inflow_density,
+                                                                                  w_p.density());
+    w_p.total_energy() = dealii::compare_and_apply_mask<dealii::SIMDComparison::equal>(
+      is_inflow, one, inflow_total_energy, w_p.total_energy());
+    for (unsigned int d = 0; d < dim; ++d)
+      {
+        w_p.grad_density()[d] = dealii::compare_and_apply_mask<dealii::SIMDComparison::equal>(
+          is_inflow, one, inflow_grad_density[d], w_p.grad_density()[d]);
+        w_p.grad_total_energy()[d] = dealii::compare_and_apply_mask<dealii::SIMDComparison::equal>(
+          is_inflow, one, inflow_grad_total_energy[d], w_p.grad_total_energy()[d]);
+        w_p.momentum(d) = dealii::compare_and_apply_mask<dealii::SIMDComparison::equal>(
+          is_inflow, one, inflow_momentum[d], w_p.momentum(d));
+        for (unsigned int d2 = 0; d2 < dim; ++d2)
+          w_p.grad_momentum(d)[d2] = dealii::compare_and_apply_mask<dealii::SIMDComparison::equal>(
+            is_inflow, one, inflow_grad_momentum[d][d2], w_p.grad_momentum(d)[d2]);
       }
   }
 
@@ -757,6 +957,8 @@ namespace MeltPoolDG::CompressibleFlow
       }
 
     if (not(evaluation_flags & dealii::EvaluationFlags::gradients))
+      return;
+    if constexpr (dim == 1)
       return;
 
     // Step (2): Compute the tangential gradient of U^+ by collocation. The tangential gradient is

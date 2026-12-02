@@ -311,6 +311,63 @@ namespace MeltPoolDG::CompressibleFlow
       }
   }
 
+  template <int dim, typename number>
+  FreeJetSubsonicInflow<dim, number>::FreeJetSubsonicInflow(
+    const number                     peak_mass_flux,
+    const number                     temperature,
+    const FreeJetProfile             free_jet_profile,
+    const dealii::Point<dim, number> free_jet_center,
+    const number                     free_jet_diameter)
+    : FreeJetSubsonicInflow(peak_mass_flux,
+                            temperature,
+                            std::vector<number>(),
+                            free_jet_profile,
+                            free_jet_center,
+                            free_jet_diameter)
+  {}
+
+  template <int dim, typename number>
+  FreeJetSubsonicInflow<dim, number>::FreeJetSubsonicInflow(
+    const number                     peak_mass_flux,
+    const number                     temperature,
+    const std::vector<number>       &species_mass_fractions,
+    const FreeJetProfile             free_jet_profile,
+    const dealii::Point<dim, number> free_jet_center,
+    const number                     free_jet_diameter)
+    : dealii::Function<dim, number>(
+        CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>::mass_fractions +
+        species_mass_fractions.size())
+    , mass_flux_profile(peak_mass_flux, free_jet_profile, free_jet_center, free_jet_diameter)
+    , temperature(temperature)
+    , mass_fractions(species_mass_fractions)
+    , jet_hole_center(free_jet_center)
+    , jet_hole_radius(0.5 * free_jet_diameter)
+  {
+    AssertThrow(temperature > 0.,
+                dealii::ExcMessage("The temperature of the subsonic free jet inflow must be "
+                                   "positive, but it is " +
+                                   std::to_string(temperature) + "."));
+  }
+
+  template <int dim, typename number>
+  number
+  FreeJetSubsonicInflow<dim, number>::value(const dealii::Point<dim, number> &location,
+                                            const unsigned int                component) const
+  {
+    AssertIndexRange(component, this->n_components);
+
+    if (component == CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>::inside_flow)
+      return jet_hole_center.distance_square(location) <= jet_hole_radius * jet_hole_radius ? 1. :
+                                                                                              0.;
+    if (component < CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>::temperature)
+      return mass_flux_profile.value(
+        location, component - CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>::mass_flux);
+    if (component == CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>::temperature)
+      return temperature;
+    return mass_fractions[component -
+                          CombinedSubsonicInflowNoSlipWallValueInterpretation<dim>::mass_fractions];
+  }
+
 } // namespace MeltPoolDG::CompressibleFlow
 
 template class MeltPoolDG::CompressibleFlow::ConservativeVariablesFunction<1, double>;
@@ -320,6 +377,10 @@ template class MeltPoolDG::CompressibleFlow::ConservativeVariablesFunction<3, do
 template class MeltPoolDG::CompressibleFlow::FreeJetVelocityFunction<1, double>;
 template class MeltPoolDG::CompressibleFlow::FreeJetVelocityFunction<2, double>;
 template class MeltPoolDG::CompressibleFlow::FreeJetVelocityFunction<3, double>;
+
+template class MeltPoolDG::CompressibleFlow::FreeJetSubsonicInflow<1, double>;
+template class MeltPoolDG::CompressibleFlow::FreeJetSubsonicInflow<2, double>;
+template class MeltPoolDG::CompressibleFlow::FreeJetSubsonicInflow<3, double>;
 
 template class MeltPoolDG::CompressibleFlow::FreeJetInflow<1, double>;
 template class MeltPoolDG::CompressibleFlow::FreeJetInflow<2, double>;

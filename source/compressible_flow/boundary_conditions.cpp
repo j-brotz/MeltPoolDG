@@ -37,6 +37,12 @@ namespace MeltPoolDG::CompressibleFlow
     for (const std::shared_ptr<dealii::Function<dim>> &function :
          std::views::values(subsonic_non_reflecting_pressure_outflow))
       function->set_time(time);
+    for (const std::shared_ptr<dealii::Function<dim>> &function :
+         std::views::values(subsonic_inflow_boundaries))
+      function->set_time(time);
+    for (const std::shared_ptr<dealii::Function<dim>> &function :
+         std::views::values(combined_subsonic_inflow_no_slip_wall_boundaries))
+      function->set_time(time);
   }
 
   template <int dim, typename number>
@@ -73,6 +79,10 @@ namespace MeltPoolDG::CompressibleFlow
                 boundary_condition_data.non_reflecting_outflow.reference_length)));
             subsonic_non_reflecting_pressure_outflow = boundary_condition_function;
           }
+        else if (boundary_condition == BoundaryType::subsonic_inflow)
+          subsonic_inflow_boundaries = boundary_condition_function;
+        else if (boundary_condition == BoundaryType::combined_subsonic_inflow_no_slip_wall)
+          combined_subsonic_inflow_no_slip_wall_boundaries = boundary_condition_function;
         else
           AssertThrow(false,
                       dealii::ExcMessage("The provided boundary condition is not supported."));
@@ -102,6 +112,14 @@ namespace MeltPoolDG::CompressibleFlow
     if (boundary_condition == BoundaryType::subsonic_non_reflecting_pressure_outflow)
       return VectorTools::evaluate_function_at_vectorized_points<dim, number>(
         *subsonic_non_reflecting_pressure_outflow.find(boundary_id)->second, location, component);
+    if (boundary_condition == BoundaryType::subsonic_inflow)
+      return VectorTools::evaluate_function_at_vectorized_points<dim, number>(
+        *subsonic_inflow_boundaries.find(boundary_id)->second, location, component);
+    if (boundary_condition == BoundaryType::combined_subsonic_inflow_no_slip_wall)
+      return VectorTools::evaluate_function_at_vectorized_points<dim, number>(
+        *combined_subsonic_inflow_no_slip_wall_boundaries.find(boundary_id)->second,
+        location,
+        component);
 
     AssertThrow(false,
                 dealii::ExcMessage("The boundary condition " + std::to_string(boundary_condition) +

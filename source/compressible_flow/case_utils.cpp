@@ -140,6 +140,16 @@ namespace MeltPoolDG::CompressibleFlow
               typename dealii::FunctionParser<dim>::ConstMap());
             return pressure_boundary_function;
           }
+        case (BoundaryConditionType::subsonic_inflow):
+          case (BoundaryConditionType::combined_subsonic_inflow_no_slip_wall): {
+            AssertThrow(false,
+                        dealii::ExcMessage(
+                          std::string("The boundary type '") + type._to_string() +
+                          "' cannot be defined in the input file, since it needs the mass flux "
+                          "and the temperature, which these boundary parameters do not provide. "
+                          "Attach it in the simulation case instead."));
+            return nullptr;
+          }
         default:
           return std::make_shared<dealii::Functions::ConstantFunction<dim>>(0.);
       }
